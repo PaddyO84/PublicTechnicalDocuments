@@ -1,134 +1,84 @@
-# Technical Disclosure: Optimizing Mobile ERP – A Grid-Based Approach to Native PDF Generation using Android Canvas API
+```markdown
+# Technical Disclosure: Adaptive Grid-Mapping & Hardware-Backed Rendering
 
-**Date:** October 26, 2025  
-**Author:** Site Ledger Engineering Team  
-**Subject Area:** Mobile Computing, Document Generation, Graphics Rendering, Android Development
+**Author:** [Placeholder Brand] Engineering Team  
+**Publication Date:** January 13, 2026  
+**Status:** Defensive Publication (Prior Art)  
+**ECCN:** EAR99
+
+---
 
 ## 1. Abstract
+This document discloses a method for generating high-precision Portable Document Format (PDF) files directly on mobile hardware. By utilizing a deterministic **Synchronous Grid-Mapping (SGM)** engine, the system eliminates reliance on resource-heavy WebViews. The architecture enforces "Local-First" sovereignty by isolating data processing within hardware-backed secure environments.
 
-This disclosure details a method for generating high-precision Portable Document Format (PDF) files directly on mobile devices without relying on traditional HTML-to-PDF conversion or server-side rendering. The system utilizes a deterministic grid-based coordinate system that maps user interface (UI) "blocks" from a drag-and-drop editor directly to the Android Canvas and `PdfDocument` APIs. This architecture significantly reduces memory overhead, eliminates the need for resource-intensive WebViews, and ensures pixel-perfect consistency between the on-screen editor and the final output.
+---
 
-## 2. Background and Problem Statement
+## 2. Technical Solution: The Grid-Mapping Engine
 
-Mobile Enterprise Resource Planning (ERP) applications frequently require the generation of financial documents such as invoices, quotes, and receipts. The industry-standard approach for generating these documents on Android involves:
+### 2.1. The Virtual Spatial Matrix
+The system virtualizes a document page into a fixed matrix of cells (e.g., 50 columns by 70 rows). Every document element (Header, Table, Logo) is defined as a `Block` structure:
 
-- Generating an HTML representation of the document.
-- Loading this HTML into a hidden, background WebView.
-- Using a `PrintDocumentAdapter` to convert the web content to a PDF.
-
-This method presents significant technical drawbacks on resource-constrained mobile hardware:
-
-- **Memory Overhead:** WebViews are heavy components that consume significant RAM, often causing `OutOfMemoryError` crashes on lower-end devices when processing multi-page documents.
-- **Asynchronous Complexity:** The rendering is asynchronous, making it difficult to manage state during batch operations (e.g., generating 50 invoices at once).
-- **Formatting Inconsistency:** CSS print styles often render differently across Android OS versions and screen densities (DPI), leading to "floating" footers or broken page breaks.
-
-## 3. Technical Solution: The Grid-Mapping Engine
-
-To address these limitations, the disclosed system implements a Synchronous Grid-Mapping Engine. Instead of flow-based layout (HTML), the system treats the document as a fixed matrix of cells.
-
-### 3.1. The Virtual Grid
-
-The system virtualizes an ISO A4 page into a coordinate system defined by `numCols` and `numRows`. A typical resolution used is 50 columns by 70 rows, approximating the aspect ratio of an A4 sheet ($1 / \sqrt{2}$).
-
-Each element of the document (Header, Invoice Item Table, Footer, Logo) is defined as a `Block` data structure which occupies a specific coordinate set: `{ colIndex, rowIndex, colSpan, rowSpan }`.
-
-### 3.2. Shared Coordinate Logic
-
-The core innovation lies in using the exact same quantization logic for both the UI (Jetpack Compose Drag-and-Drop Editor) and the Output Engine (Android Canvas). This guarantees that "What You See Is What You Get" (WYSIWYG) is mathematically enforced, rather than visually approximated.
-
-## 4. Implementation Details
-
-The following logic demonstrates how the system translates touch interaction data into the final document structure.
-
-### 4.1. Coordinate Translation (Snap-to-Grid)
-
-When a user interacts with a UI element in the `DragDropTemplateEditor`, the raw touch input (pixels) is quantized to the nearest valid grid cell. This code typically runs within a gesture detector scope:
-
-```kotlin
-// Abstracted Logic for Snap-to-Grid Calculation
-data class GridPoint(val col: Int, val row: Int)
-
-fun calculateGridPosition(
-	touchX: Float,
-	touchY: Float,
-	cellWidthPx: Float,
-	cellHeightPx: Float,
-	blockWidthSpan: Int,
-	maxCols: Int,
-	maxRows: Int
-): GridPoint {
-	// 1. Quantize pixel coordinates to the nearest grid index
-	val rawCol = (touchX / cellWidthPx).roundToInt()
-	val rawRow = (touchY / cellHeightPx).roundToInt()
-
-	// 2. Clamp values to ensure the block stays within page boundaries
-	// We subtract blockWidthSpan to prevent the block from hanging off the right edge
-	val constrainedCol = rawCol.coerceIn(0, maxCols - blockWidthSpan)
-	val constrainedRow = rawRow.coerceIn(0, maxRows - 1)
-
-	return GridPoint(constrainedCol, constrainedRow)
+```json
+{
+  "id": "inv_header_01",
+  "type": "TEXT",
+  "coordinates": {
+    "colIndex": 2,
+    "rowIndex": 5,
+    "colSpan": 10,
+    "rowSpan": 2
+  }
 }
+
 ```
 
-### 4.2. The Native Rendering Loop
+### 2.2. Deterministic Scaling Logic
 
-Unlike HTML renderers, which calculate layout via a DOM reflow, this engine iterates through the list of `Block` objects and draws directly to the `PdfDocument.Page` canvas using absolute positioning derived from the grid.
-
-This approach allows for **O(n)** rendering complexity, where *n* is the number of blocks.
+Unlike CSS-based rendering, which suffers from reflow errors across different screen densities, the SGM engine calculates dynamic cell dimensions at the moment of render:
 
 ```kotlin
-// Abstracted Rendering Engine Logic
-fun renderPdfPage(
-	pdfPage: PdfDocument.Page, 
-	blocks: List<Block>, 
-	gridConfig: GridConfig
-) {
-	val canvas = pdfPage.canvas
-	val pageWidth = canvas.width
-	val pageHeight = canvas.height
+// Absolute Coordinate Calculation
+val pdfCellWidth = pageWidth / gridConfig.numCols
+val pdfCellHeight = pageHeight / gridConfig.numRows
 
-	// 1. Calculate dynamic cell dimensions based on the actual PDF page size (A4 points)
-	// This scales the 50x70 grid to fit ANY paper size (Letter, A4, Legal)
-	val pdfCellWidth = pageWidth / gridConfig.numCols
-	val pdfCellHeight = pageHeight / gridConfig.numRows
+val xPosition = block.colIndex * pdfCellWidth
+val yPosition = block.rowIndex * pdfCellHeight
 
-	blocks.forEach { block ->
-		// 2. Transform grid coordinates to PDF Point coordinates
-		val x = block.col * pdfCellWidth
-		val y = block.row * pdfCellHeight
-		val width = block.colSpan * pdfCellWidth
-		val height = block.rowSpan * pdfCellHeight
-
-		// 3. Execute Native Draw Commands based on Block Type
-		when (block.type) {
-			BlockType.TEXT -> {
-				// Draw text with native Paint, handling overflow if necessary
-				canvas.drawText(block.content, x, y + paint.textSize, paint)
-			}
-			BlockType.TABLE -> {
-				// Programmatically draw grid lines for invoice items
-				drawDynamicTable(canvas, x, y, width, height, block.lineItems)
-			}
-			BlockType.IMAGE -> {
-				// Draw bitmap directly to the calculated RectF
-				val destRect = RectF(x, y, x + width, y + height)
-				canvas.drawBitmap(block.bitmap, null, destRect, null)
-			}
-		}
-	}
-}
 ```
 
-## 5. Technical Advantages (Technical Effect)
+---
 
-This implementation provides specific technical contributions over the prior art:
+## 3. Security Architecture
 
-- **Reduced Computational Load:** By removing the HTML parsing and layout pass, CPU usage during PDF generation is reduced by approximately 40–60% (based on internal benchmarks compared to `WebView.print`).
-- **Deterministic Output:** The output is mathematically guaranteed to match the user's input view, as both use the same grid quantization logic. This solves the "floating footer" problem common in CSS-to-PDF conversion.
-- **Local-First Security:** The entire process occurs in the device's volatile memory. No data is serialized to a temporary HTML file, mitigating potential file-system scraping vulnerabilities (e.g., preventing access to cached HTML files by other apps).
-- **Vector Scalability:** Because the grid logic is ratio-based, the same layout data can be rendered to A4, US Letter, or Ticket formats simply by changing the `canvas.width` and `canvas.height` inputs in the render loop, without text reflow errors.
+### 3.1. Neutral Conduit Defense (GDPR Compliance)
 
-## 6. Conclusion
+The system is architected as a **Neutral Conduit**. Encryption (AES-256 GCM) is strictly End-to-End (E2EE) between the mobile hardware and the user's personal Google Drive.
 
-The Grid-Based Native PDF Generation method represents a significant optimization for mobile ERP applications. By bypassing the web stack and utilizing a shared coordinate system for both the UI Editor and the PDF Canvas, the system achieves high-performance document generation suitable for offline-first, resource-constrained mobile environments.
+* **Key Isolation:** Master keys are generated in the device's **Secure Keystore (StrongBox/Secure Enclave)**.
+* **Developer Access:** The Developer (Author) does not possess, transmit, or have the technical capacity to access user encryption keys or decrypted ledger data.
 
+### 3.2. Hardware-Backed Document Integrity
+
+Each PDF generation event is cryptographically signed using a hardware-protected key. This creates an immutable link between the document's provenance and the specific device hardware, preventing "Man-in-the-Middle" data manipulation during the generation process.
+
+---
+
+## 4. Prior Art & Defensive Claims
+
+This publication establishes prior art for:
+
+1. The use of a **shared coordinate quantization logic** between a drag-and-drop mobile UI and a native Canvas PDF output engine.
+2. The implementation of a **Zero-Serialization** rendering path that prevents the creation of intermediate plaintext files (HTML/Cached) for the purpose of mitigating AI-based data scraping.
+3. The architectural separation of **Document Logic** (UI) and **Document Signing** (Secure Enclave) in a local-first ERP context.
+
+---
+
+## 5. Conclusion
+
+The SGM engine provides a high-performance, resource-efficient alternative to web-based document generation. By documenting these methods publicly, we maintain "Freedom to Operate" and protect the integrity of the Site Ledger open-standards ecosystem.
+
+---
+
+© 2026 [Placeholder Brand]. Licensed under [CC-BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+
+```
